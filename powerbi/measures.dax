@@ -1,0 +1,70 @@
+// Paste into the DAX query view of Power BI Desktop: Run previews the measures by month and
+// "Update model with changes" adds them to the model.
+DEFINE
+    MEASURE fact_sales[Net Sales] =
+        SUM ( fact_sales[net_sales_amount] )
+
+    MEASURE fact_sales[Cost] =
+        SUM ( fact_sales[cost_amount] )
+
+    // Lines without a known cost are left out instead of counting as pure profit.
+    MEASURE fact_sales[Net Sales With Cost] =
+        CALCULATE ( [Net Sales], KEEPFILTERS ( NOT ISBLANK ( fact_sales[cost_amount] ) ) )
+
+    MEASURE fact_sales[Gross Margin] =
+        [Net Sales With Cost] - [Cost]
+
+    MEASURE fact_sales[Gross Margin %] =
+        DIVIDE ( [Gross Margin], [Net Sales With Cost] )
+
+    MEASURE fact_sales[Tickets] =
+        CALCULATE (
+            DISTINCTCOUNT ( fact_sales[ticket_key] ),
+            KEEPFILTERS ( fact_sales[is_return] = FALSE () )
+        )
+
+    MEASURE fact_sales[Average Ticket] =
+        DIVIDE (
+            CALCULATE ( [Net Sales], KEEPFILTERS ( fact_sales[is_return] = FALSE () ) ),
+            [Tickets]
+        )
+
+    MEASURE fact_sales[Returns] =
+        - CALCULATE ( [Net Sales], KEEPFILTERS ( fact_sales[is_return] = TRUE () ) )
+
+    MEASURE fact_sales[Net Sales YTD] =
+        IF ( NOT ISBLANK ( [Net Sales] ), TOTALYTD ( [Net Sales], dim_date[date] ) )
+
+    MEASURE fact_sales[Net Sales PY] =
+        CALCULATE ( [Net Sales], SAMEPERIODLASTYEAR ( dim_date[date] ) )
+
+    MEASURE fact_sales[Net Sales YoY %] =
+        IF ( NOT ISBLANK ( [Net Sales] ), DIVIDE ( [Net Sales] - [Net Sales PY], [Net Sales PY] ) )
+
+    // Only stores that were already open a year before the period starts, so a new store does
+    // not pass for growth.
+    MEASURE fact_sales[Comparable Sales YoY %] =
+        VAR OpenedBy = EDATE ( MIN ( dim_date[date] ), -12 )
+        VAR ComparableStores =
+            FILTER (
+                VALUES ( dim_store[opened_on] ),
+                NOT ISBLANK ( dim_store[opened_on] ) && dim_store[opened_on] <= OpenedBy
+            )
+        VAR Sales = CALCULATE ( [Net Sales], ComparableStores )
+        VAR SalesPY = CALCULATE ( [Net Sales PY], ComparableStores )
+        RETURN
+            IF ( NOT ISBLANK ( Sales ), DIVIDE ( Sales - SalesPY, SalesPY ) )
+
+EVALUATE
+SUMMARIZECOLUMNS (
+    dim_date[year_month],
+    "Net Sales", [Net Sales],
+    "Gross Margin %", [Gross Margin %],
+    "Tickets", [Tickets],
+    "Average Ticket", [Average Ticket],
+    "Returns", [Returns],
+    "Net Sales YTD", [Net Sales YTD],
+    "Net Sales YoY %", [Net Sales YoY %],
+    "Comparable Sales YoY %", [Comparable Sales YoY %]
+)
+ORDER BY dim_date[year_month]
