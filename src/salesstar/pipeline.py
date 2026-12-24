@@ -5,19 +5,37 @@ from pathlib import Path
 import duckdb
 
 from salesstar.extracts import ExtractError, find_extracts, load_raw
+from salesstar.holidays import holidays
 
 SQL_DIR = Path(__file__).parent / "sql"
+
+
+class ModelError(Exception):
+    """The built model failed one of its own checks."""
 
 
 def build(raw_dir: Path) -> duckdb.DuckDBPyConnection:
     """Rebuild the model in memory from every extract."""
     con = duckdb.connect()
-    load_raw(con, find_extracts(raw_dir))
+    folders = find_extracts(raw_dir)
+    load_raw(con, folders)
     run_script(con, "01_staging.sql")
     failures = run_checks(con, "source")
     if failures:
         raise ExtractError("master data is not usable:\n" + "\n".join(failures))
+    _load_holidays(con, range(int(folders[0].name[:4]), int(folders[-1].name[:4]) + 1))
+    run_script(con, "02_dimensions.sql")
+    run_script(con, "03_fact_sales.sql")
+    failures = run_checks(con, "model")
+    if failures:
+        raise ModelError("model checks failed:\n" + "\n".join(failures))
     return con
+
+
+def _load_holidays(con: duckdb.DuckDBPyConnection, years: range) -> None:
+    con.execute("CREATE TABLE holidays (date DATE, name VARCHAR)")
+    rows = [day for year in years for day in holidays(year).items()]
+    con.executemany("INSERT INTO holidays VALUES (?, ?)", rows)
 
 
 def run_script(con: duckdb.DuckDBPyConnection, name: str) -> None:
